@@ -12,10 +12,10 @@
 [Unit]
 Description=Home Library database handoff
 Documentation=file:/usr/share/doc/home-library-failover/README.Debian
-# tailscaled too: the peer is reached over the tailnet, and being ordered
-# only after network-online.target left it unreachable at boot. The script
-# also retries, because "tailscaled is active" is not "the tailnet is up".
-After=network-online.target tailscaled.service
+# The script retries on its own, because network-online.target is a weaker
+# promise than it looks: it means an address is configured, not that the peer
+# answers. The peer is reached over the public network.
+After=network-online.target
 Wants=network-online.target
 Before=home-library.service home-library-vip.service
 # Every start of this unit -- boot, to-local, takeover -- brings the hourly

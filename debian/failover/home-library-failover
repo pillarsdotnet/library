@@ -43,15 +43,16 @@
 # would be a cycle. It is skipped at boot instead, and pulled in later by the
 # vip unit once db-claim has created the flag.
 #
-# THE FLOATING IP
-# Tailscale has no floating-address primitive, so the VIP is a /32 advertised
-# as a subnet route by whichever node is active, and withdrawn when it is not.
-# Two one-time prerequisites, or the VIP silently does not route:
-#   1. An autoApprovers entry for the route in the tailnet policy file.
-#      Approving by hand is not enough: approval is per node, so the standby's
-#      advertisement is unapproved and the address points nowhere.
-#   2. Clients must accept routes (`tailscale set --accept-routes`). Phones do
-#      by default; Linux desktops do not.
+# THE FLOATING IP IS LOCAL ONLY
+# The VIP is a /32 raised on the loopback interface of whichever node is
+# active, and dropped when it is not. Nothing advertises it: it was once a
+# Tailscale subnet route, and Tailscale is no longer used here, so no client
+# can reach it. It survives because the node's own web server binds it, which
+# keeps one address stable across a handoff from the server's point of view.
+#
+# WHAT ACTUALLY MOVES CLIENTS is the public DNS update further down this
+# file. If a handoff appears to work and clients still reach the old node,
+# look there and at DNS propagation, not here.
 set -eu
 
 CONF=/etc/default/home-library-failover
@@ -121,9 +122,10 @@ on_peer() {
       -o StrictHostKeyChecking=accept-new "root@$PEER" "$@"
 }
 
-# Retried, because at boot tailscaled can be active while the tailnet is not
-# yet connected -- observed 8 s after it started and still failing -- so a
-# single attempt misreports a healthy peer as gone.
+# Retried, because at boot an interface can be up while routing to the peer
+# is not yet usable -- originally observed with a VPN that reported itself
+# active 8 s before it would carry traffic, and true of any link that comes
+# up in stages -- so a single attempt misreports a healthy peer as gone.
 peer_reachable() {
   _i=0
   while [ $_i -lt 10 ]; do
@@ -263,13 +265,8 @@ set_owner() {   # $1 = owning node name
 # ─── floating IP ───────────────────────────────────────────────────────────────
 vip_up_local() {
   ip addr show dev "$VIP_DEV" | grep -q "inet $VIP/32" || ip addr add "$VIP/32" dev "$VIP_DEV"
-  # On a node that does not run Tailscale the VIP is assigned but goes
-  # unadvertised; that must not abort a takeover that is otherwise done.
-  tailscale set --advertise-routes="$VIP/32" 2>/dev/null \
-    || log "warning: tailscale is not running; the VIP is assigned but not advertised"
 }
 vip_down_local() {
-  tailscale set --advertise-routes= 2>/dev/null || true
   ip addr del "$VIP/32" dev "$VIP_DEV" 2>/dev/null || true
 }
 vip_down_peer() { on_peer vip-down; }

@@ -216,22 +216,18 @@ Browsers only allow camera access over **HTTPS** or on `localhost`, so barcode
 scanning needs an HTTPS URL. Any TLS front end works — what matters is that the
 certificate is one the phone already trusts, so a self-signed cert is not enough.
 
-Two approaches that need no public DNS:
+Two approaches:
 
-- **A mesh VPN that issues certs for its own names.** `Tailscale`, for example, can
-  obtain and auto-renew a Let's Encrypt cert for a node's MagicDNS name and
-  terminate TLS in front of `nginx`:
+- **A real domain plus `certbot`**, terminating TLS in `nginx` directly. This is
+  what this deployment uses: one name per service, with the certificate renewed
+  by the `certbot` timer.
 
-  ```bash
-  # One-time: enable "HTTPS Certificates" in the admin console, then on the node:
-  sudo tailscale serve --bg --https=443 http://127.0.0.1:80
-  ```
-
-  The app is then reachable at `https://<node>.<tailnet>.ts.net/library/` from any
-  device on the VPN.
-
-- **A real domain plus `certbot`**, if the node has one, terminating TLS in `nginx`
-  directly.
+- **A mesh VPN that issues certificates for its own names**, if a public name is
+  not wanted. Some issue and renew a publicly trusted certificate for a node's
+  own hostname and terminate TLS in front of `nginx`, which avoids both public
+  DNS and a forwarded port. Note what it costs: every device that needs the
+  library has to be enrolled in the VPN, which is why this deployment stopped
+  doing it.
 
 Such a certificate is only valid for that **one name**, so bare IP addresses and
 short hostnames stay on plain HTTP — fine for browsing on a trusted LAN, but use

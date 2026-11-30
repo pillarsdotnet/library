@@ -5,7 +5,21 @@ it stands now; this file is where the history lives.
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [5.24.0] — 2026-11-30
+
+### Added
+
+- **A privacy policy at `/privacy` and terms of service at `/terms`**, served
+  in front of the sign-in gate. Google will not move an OAuth app from Testing
+  to Published without links to both, and will not accept links that need a
+  sign-in to read — so these mount next to the `wishlist`, before `requireAuth`.
+
+  The text describes what the app actually stores: an email address, which
+  libraries it belongs to, when the account was created, and Open Library
+  credentials if the person chose to add them. **That list is part of the
+  schema now.** If `users` or `library_users` grows a column holding something
+  about a person, `legal.js` is part of that change, or the page becomes a
+  quiet lie.
 
 ### Removed
 

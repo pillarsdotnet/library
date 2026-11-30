@@ -57,11 +57,7 @@ One-time setup, on BOTH nodes
 
    sshd must permit root logins by key ("PermitRootLogin prohibit-password").
 
-3. Tailscale. Add the VIP route to autoApprovers in the tailnet policy file;
-   approving it by hand approves it for one node only. Clients that should
-   reach the VIP need `tailscale set --accept-routes`.
-
-4. Web server. Both nodes' sites `include snippets/home-library.conf;` and
+3. Web server. Both nodes' sites `include snippets/home-library.conf;` and
    should answer on the VIP as well as on their own names.
 
    Optional, public DNS that follows the active node: on a record hosted at

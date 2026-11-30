@@ -46,7 +46,6 @@ Depends: curl,
          sqlite3,
          ${misc:Depends},
 Recommends: openssh-server,
-            tailscale,
 Description: hand Home Library between two nodes, one writable at a time
  Moves the live SQLite database and its cover images between two machines
  running home-library, so that exactly one of them serves the library and
@@ -54,6 +53,8 @@ Description: hand Home Library between two nodes, one writable at a time
  stale copy can never overwrite a newer one, and a node whose peer cannot be
  reached refuses to promote itself unless told to.
  .
- The active node advertises a floating address over Tailscale and copies its
- database to the standby every hour. Nothing changes until
+ The active node points the public DNS name at itself and copies its database
+ to the standby every hour. It also raises a floating address on the loopback
+ interface, which the local web server binds; that address is reachable only
+ on the node itself, so DNS is what moves clients. Nothing changes until
  `home-library-failover enable` is run; see README.Debian.

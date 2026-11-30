@@ -181,10 +181,8 @@ case "$verb" in
 
   vip-up)
     ip addr show dev "$VIP_DEV" | grep -q "inet $VIP/32" || ip addr add "$VIP/32" dev "$VIP_DEV"
-    tailscale set --advertise-routes="$VIP/32"
     ;;
   vip-down)
-    tailscale set --advertise-routes= 2>/dev/null || true
     ip addr del "$VIP/32" dev "$VIP_DEV" 2>/dev/null || true
     ;;
 

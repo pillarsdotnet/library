@@ -5,6 +5,33 @@ it stands now; this file is where the history lives.
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Removed
+
+- **Tailscale, everywhere it was still referenced.** It is no longer used in
+  this deployment and was not installed on any node, so every reference was
+  dead weight that still read as current design:
+  - `home-library-failover` no longer `Recommends: tailscale`.
+  - `home-library-db.service` and `home-library-db-sync.service` no longer
+    order themselves `After=tailscaled.service`.
+  - `home-library-failover` and its peer helper no longer run
+    `tailscale set --advertise-routes` when raising or dropping the VIP.
+  - `README.Debian` drops the prerequisite about `autoApprovers` and
+    `--accept-routes`, and `INSTALLING.md` no longer leads with a mesh VPN.
+
+### Changed
+
+- **The VIP is documented as local only.** It was a Tailscale subnet route
+  advertised by whichever node was active; without that it is simply a `/32`
+  on the loopback interface, reachable on the node itself and by nothing else.
+  It stays because the node's own web server binds it, which keeps one address
+  stable across a handoff from the server's point of view.
+
+  **What moves clients is the public DNS update**, not the VIP. That was
+  already true once Tailscale went away — the comments just said otherwise,
+  which is the kind of thing that costs an afternoon during a failover.
+
 ## [5.23.1] — 2026-11-23
 
 ### Changed

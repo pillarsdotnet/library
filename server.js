@@ -17,6 +17,7 @@ import {
 } from './accounts.js';
 import { parseEpub } from './epub.js';
 import { mountWishlist, wishlistPath, todayLocalIso } from './wishlist.js';
+import { mountLegal } from './legal.js';
 import {
   fetchEdition, proposalsFor, login, sendField, sendCover,
   envCredentials, FIELD_LABELS, FIELD_COMMENTS, ADOPT_COVER,
@@ -87,6 +88,10 @@ router.use((req, res, next) => (UNGATED_FILES.has(req.path) ? ungatedStatic(req,
 // Wishlist pages, also in front of the gate: the shareable URL exists for
 // people with no account here. See wishlist.js for what it will and won't show.
 mountWishlist(router, BASE);
+
+// Privacy policy and terms, also in front of the gate: Google will not publish
+// an OAuth consent screen whose policy links need a sign-in to read.
+mountLegal(router, BASE);
 
 router.use(requireAuth(BASE));
 

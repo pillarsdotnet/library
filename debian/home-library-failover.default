@@ -26,5 +26,20 @@ VIP=192.168.144.1
 # becomes active points it at itself through Hurricane Electric's dynamic DNS
 # (dns.he.net: enable dynamic DNS on the record and generate its key). The key
 # file is root-only and holds the key alone. Empty leaves DNS alone.
+#
+# IT HAS TO BE AN A RECORD THE ACTIVE NODE OWNS. HE's dynamic DNS updates an
+# address, so a name that is a CNAME cannot be driven from here: the attempt
+# comes back "badauth", which reads like a wrong key and is not. Leave this
+# empty whenever the name is a CNAME, and whenever the two nodes reach the
+# public internet through addresses that something else already maintains.
+#
+# A WORKED EXAMPLE, because it is the common case and it was got wrong here.
+# One node is a VPS with a static A record; the other sits at home behind a
+# router that updates its own A record by dynamic DNS, and every host behind
+# that router is a CNAME to it. Nothing in that arrangement wants this
+# setting: the router keeps its own record current whatever happens to the
+# hosts, and moving the service between the two nodes would mean repointing a
+# CNAME between two names, not updating one address. Taking a node down then
+# cannot endanger a DNS record, which is the property worth having.
 #DDNS_HOSTNAME=library.example.org
 #DDNS_KEY_FILE=/root/home-library-ddns.key

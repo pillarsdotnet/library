@@ -1,7 +1,11 @@
 # Owns the floating address, and only while the local app actually answers.
-# It also pulls in the app's socket: the socket is skipped at early boot,
-# before db-claim has created the activity flag, and this unit is what brings
-# it up once the right database is in place.
+#
+# THE SOCKET IS STARTED BY vip-claim, NOT BY THE Wants= BELOW. The socket is
+# skipped at early boot, before db-claim has created the activity flag, and
+# the Wants= here cannot bring it back: both units share one boot
+# transaction, the socket's job has already run and been skipped, and Wants=
+# queues no second job. See the note in "home-library-failover vip-claim",
+# which starts it explicitly, and the drop-in that adds the condition.
 #
 # Wants=, not BindsTo=, the socket. BindsTo stopped this unit whenever the
 # socket stopped, and the home-library package restarts the socket on every

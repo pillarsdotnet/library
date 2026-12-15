@@ -94,6 +94,7 @@ DB="${DB:-$DATA_DIR/library.db}"
 COVERS_DIR="${COVERS_DIR:-$DATA_DIR/covers}"
 OWNER_FILE="${OWNER_FILE:-$DATA_DIR/OWNER}"
 APP_SOCK="${APP_SOCK:-/run/home-library/home-library.sock}"
+APP_SOCKET_UNIT="${APP_SOCKET_UNIT:-home-library.socket}"
 LOCK="${LOCK:-/run/home-library-failover.lock}"
 DROPIN_SRC=/usr/share/home-library-failover/dropins
 STANDBY_DIR=$DATA_DIR/standby
@@ -306,6 +307,36 @@ ddns_claim() {
   log "WARNING: could not update public DNS for $DDNS_HOSTNAME (last answer: ${_r:-none})"
 }
 
+# THE SOCKET NEEDS A SECOND START JOB, AND Wants= IS NOT ONE. The socket
+# carries ConditionPathExists on the activity flag, so at boot it is evaluated
+# before db-claim creates that flag and is SKIPPED. home-library-vip.service
+# declares Wants=home-library.socket and its comments claimed that was what
+# brought the socket up afterwards. It is not: both units are enqueued in the
+# same boot transaction, the socket's start job has already run and been
+# skipped by then, and Wants= is satisfied by that finished job rather than
+# queuing another. The condition is never re-evaluated, so the socket stays
+# down, the health probe below has nothing to connect to, and vip-claim dies
+# with "app did not become healthy".
+#
+# MEASURED ON racknerd 2026-12-15, its first reboot in ten weeks: the socket
+# was skipped at 19:18:42, db-claim wrote the flag at 19:19, and the VIP unit
+# spent 19:19:19 to 19:20:20 probing a socket nothing was listening on. The
+# same failure hit the OTHER end on the way down - the peer's "takeover" runs
+# "systemctl start home-library-vip.service", which died the same way, so
+# db-release reported "failed to take over; the database is on both".
+#
+# A start here is a NEW transaction, where the condition is evaluated again
+# and now passes. It cannot deadlock: nothing orders the socket after this
+# unit, so no job this one waits for is waiting on it. The timeout is belt
+# and braces against a pathological queue, and a failure is logged rather
+# than fatal, because the probe's own retries are the real gate.
+ensure_socket_up() {
+  systemctl is-active --quiet "$APP_SOCKET_UNIT" && return 0
+  log "starting $APP_SOCKET_UNIT: skipped at boot, before the activity flag existed"
+  timeout 30 systemctl start "$APP_SOCKET_UNIT" ||
+    log "WARNING: could not start $APP_SOCKET_UNIT; the health probe will fail"
+}
+
 # /healthz, not /, because the app requires a signed-in address once Google
 # credentials are configured, and a probe has no account. The request goes to
 # the socket, so on the active node it also starts the app if nothing has yet.
@@ -479,6 +510,7 @@ db-claim)
 # Boot, after the db unit: claim the floating address once the app answers.
 # The health probe goes through the socket, which starts the app.
 vip-claim)
+  ensure_socket_up
   wait_healthy local || die "app did not become healthy; leaving the VIP unassigned"
   vip_up_local
   log "active on $ME at http://$VIP/library/"

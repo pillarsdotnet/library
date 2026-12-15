@@ -71,7 +71,15 @@ install -d -m 0700 -o "$APP_USER" -g "$APP_USER" "$STATE_DIR"
 fingerprint() {
   { sha256sum "$DB"; sha256sum "$DB-wal" 2>/dev/null || true; } | awk '{ print $1 }' | tr -d '\n'
 }
-now=$(fingerprint)
+# THE PEER IS PART OF THE STATE. Recording only the database's fingerprint
+# answers "has anything changed since the last send", when the question is
+# "does the peer I am sending to have this". Those differ the moment the peer
+# changes: the new one has nothing, the fingerprint still matches, and every
+# run skips until somebody edits a book. Measured 2026-12-15 - the peer moved,
+# the library went 15 days without an edit, and the node named as the backup
+# held a copy from three weeks before that while the state file said
+# everything was in hand.
+now="$(fingerprint) $PEER:$PEER_PORT"
 if [ "$now" = "$(cat "$STATE_DIR/last-synced" 2>/dev/null || echo none)" ]; then
   exit 0
 fi

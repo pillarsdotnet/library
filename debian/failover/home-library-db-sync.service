@@ -2,7 +2,11 @@
 Description=Home Library hourly disaster copy to the failover node
 Documentation=file:/usr/share/doc/home-library-failover/README.Debian
 After=network-online.target
-ConditionPathExists=/run/home-library-active
+# NO ConditionPathExists HERE. A unit condition cannot express "the flag, but
+# only while failover is enabled", and with failover off the flag never
+# exists, so the condition would skip every run of a timer whose whole purpose
+# is the off-site copy. The script decides, and exits 0 when there is nothing
+# to send.
 
 [Service]
 Type=oneshot

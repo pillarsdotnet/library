@@ -112,6 +112,32 @@ Turning it off
 
   home-library-failover disable
 
-removes the drop-ins and disables the units, so this node runs home-library
-on its own again. Do it on both nodes, and decide first which one keeps the
-library.
+removes the drop-ins and disables the two orchestrating units, so this node
+runs home-library on its own again. Do it on both nodes, and decide first
+which one keeps the library.
+
+It does NOT hand the database over. Stopping home-library-db normally means
+an orderly handoff, which is the right behaviour on shutdown and the wrong
+behaviour here: it would give the library away while the machinery for
+getting it back is being dismantled, and against a peer that is masked or
+already disabled it stops halfway, with the database on both nodes and
+neither serving. The command clears that stop hook first and leaves
+/var/lib/home-library/OWNER untouched, so the node that owned the database
+still owns it afterwards.
+
+Run it on the standby first. Then the node that keeps the library has no
+peer expecting anything from it.
+
+THE HOURLY COPY KEEPS RUNNING. home-library-db-sync.timer is not one of the
+units `disable` turns off, because an off-site copy is worth at least as much
+on a lone node as on a pair -- on a lone node it is the whole disaster plan.
+It sends only from a node that actually has the database, so leaving it
+enabled on both is safe: a node holding only a received copy keeps it under
+/var/lib/home-library/standby and sends nothing. What stops, and is the point
+of disabling, is every other contact between the nodes: no claim, no release,
+no takeover, no floating address.
+
+Recovering by hand, once failover is off, is the standby copy plus the app:
+stop home-library, put the files from /var/lib/home-library/standby in place
+as the app user, and start it. The copy's own timestamped snapshots are
+beside it, newest ten kept.

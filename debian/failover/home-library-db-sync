@@ -43,7 +43,21 @@ LOCK=/run/home-library-db-sync.lock
 log() { logger -t home-library-db-sync -- "$@"; }
 
 # Only the node holding the database has anything authoritative to send.
-[ -e "$ACTIVE_FLAG" ] || exit 0
+#
+# WITH FAILOVER ON that is whichever node carries the activity flag. WITH
+# FAILOVER OFF there is no flag and no second claimant, and requiring one
+# would stop the copy for good - silently, at exit 0, which is how a backup
+# fails without anyone noticing. The failover drop-in is the thing that says
+# which world this is: `home-library-failover enable` installs it and
+# `disable` removes it.
+#
+# The database file is the real test either way. A node holding only a
+# received copy has it under $STANDBY_DIR, not here, so it still sends
+# nothing.
+FAILOVER_DROPIN=/etc/systemd/system/home-library.socket.d/failover.conf
+if [ -e "$FAILOVER_DROPIN" ]; then
+    [ -e "$ACTIVE_FLAG" ] || exit 0
+fi
 [ -f "$DB" ] || exit 0
 
 exec 9>"$LOCK"

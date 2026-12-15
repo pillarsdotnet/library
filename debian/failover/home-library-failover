@@ -398,13 +398,20 @@ disable)
   # unreachable or already disabled it ends at "the database is on both" with
   # nobody serving. So the stop hook is cleared before the unit is stopped,
   # and the ownership record is left exactly as it stands.
+  # UNCONDITIONALLY, because the one case that must not be missed is the one a
+  # check gets wrong. `systemctl is-active --quiet` is FALSE for "activating",
+  # so guarding on it skipped the guard whenever db-claim was still running -
+  # which is precisely when `disable` is reached for a node stuck mid-claim,
+  # and the state in which stopping the unit is most likely to fire its stop
+  # hook against a peer that cannot answer. Measured on the VPS 2026-12-15:
+  # the unit was activating, the guard did not install, and only the kill
+  # taking the whole cgroup kept db-release from running. Writing a drop-in
+  # for a unit that turns out to be inactive costs nothing.
   release_guard=/etc/systemd/system/home-library-db.service.d/disable-no-release.conf
-  if systemctl is-active --quiet home-library-db.service; then
-    install -d -m 0755 /etc/systemd/system/home-library-db.service.d
-    printf '[Service]\nExecStop=\n' > "$release_guard"
-    systemctl daemon-reload
-    log "cleared the db unit's stop hook: disabling is not a handoff"
-  fi
+  install -d -m 0755 /etc/systemd/system/home-library-db.service.d
+  printf '[Service]\nExecStop=\n' > "$release_guard"
+  systemctl daemon-reload
+  log "cleared the db unit's stop hook: disabling is not a handoff"
   # shellcheck disable=SC2086
   systemctl disable --now $FAILOVER_UNITS 2>/dev/null || true
   rm -f "$release_guard"
@@ -414,13 +421,19 @@ disable)
   systemctl daemon-reload
   vip_down_local
   mark_standby
+  # A unit killed mid-claim stays "failed" after being disabled, which parks a
+  # permanent entry in systemctl --failed for a unit nobody will start again.
+  systemctl reset-failed home-library-db.service home-library-vip.service 2>/dev/null || true
   systemctl start "$SOCKET"
   # The copy outlives the orchestration. It sends only from a node that has
   # the database, so leaving it running on both is safe, and on the node that
   # has it this is now the whole of the disaster plan.
   systemctl enable --now home-library-db-sync.timer 2>/dev/null || true
   log "failover disabled on $ME: home-library runs standalone here again"
-  log "the hourly copy to $PEER_NAME is still running; nothing else contacts it"
+  # No peer name here: `disable` deliberately does not call need_config, so
+  # nothing from the config file is set, and naming it aborted the script
+  # under set -u after every action had already succeeded.
+  log "the hourly copy is still running; nothing else contacts the peer"
   exit 0
   ;;
 ""|-h|--help|help)

@@ -128,6 +128,20 @@ still owns it afterwards.
 Run it on the standby first. Then the node that keeps the library has no
 peer expecting anything from it.
 
+ON A NODE THAT SHOULD ONLY RECEIVE, there are two more steps, because
+`disable` ends by starting home-library: it assumes the node it runs on is
+keeping the library, which is right for one of the pair and wrong for the
+other. On the receiving node, disable the app and the copy timer afterwards:
+
+  systemctl disable --now home-library.socket home-library.service
+  systemctl disable --now home-library-db-sync.timer
+
+Otherwise that node quietly serves a second, diverging library from whatever
+database it still has on disk, and its own timer tries to send that database
+somewhere. Receiving needs neither: the copy arrives over rsync into
+/var/lib/home-library/standby, and nothing on the receiving node has to be
+running for it to land.
+
 THE HOURLY COPY KEEPS RUNNING. home-library-db-sync.timer is not one of the
 units `disable` turns off, because an off-site copy is worth at least as much
 on a lone node as on a pair -- on a lone node it is the whole disaster plan.

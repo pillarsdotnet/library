@@ -25,7 +25,11 @@ CONF=/etc/default/home-library-failover
 # shellcheck source=/dev/null
 [ -r "$CONF" ] && . "$CONF"
 
-PEER="${PEER:?set PEER in $CONF}"
+# PEER is demanded further down, AFTER the test for a database to send. A
+# node that only receives has no peer of its own and nothing to send, and
+# failing here made it fail loudly every hour about a job it was never going
+# to do. Where there IS a database, a missing peer is a real misconfiguration
+# and still fatal.
 PEER_PORT="${PEER_PORT:-65432}"
 # A key of its own, NOT the failover key: that one is pinned to the failover
 # verbs and has no path to rsync. This one is pinned on the far side to
@@ -59,6 +63,9 @@ if [ -e "$FAILOVER_DROPIN" ]; then
     [ -e "$ACTIVE_FLAG" ] || exit 0
 fi
 [ -f "$DB" ] || exit 0
+
+# There is something to send, so now a peer is required.
+PEER="${PEER:?set PEER in $CONF}"
 
 exec 9>"$LOCK"
 flock -n 9 || { log "another sync is still running -- skipping"; exit 0; }

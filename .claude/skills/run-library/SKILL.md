@@ -138,7 +138,7 @@ node --test --test-name-pattern "phone header" test/scanner.browser.test.mjs
 
 - **The camera only works on `127.0.0.1`.** Over plain HTTP, `127.0.0.1` is a
   secure context and the LAN address is not — verified on this machine:
-  `127.0.0.1` → `isSecureContext: true`, `getUserMedia: true`; `10.0.0.7` →
+  `127.0.0.1` → `isSecureContext: true`, `getUserMedia: true`; `192.0.2.7` →
   `false` / `false`, i.e. `navigator.mediaDevices` is `undefined` and the ISBN
   scanner cannot start at all. Never point the driver at a hostname or LAN IP.
 - **Chrome needs the fake-camera flags** (`--use-fake-device-for-media-stream`,

@@ -134,7 +134,7 @@ handoff deliberately refused, serves the stale local copy, and the address unit
 advertises it — turning "refuse to serve stale data" into "serve stale data as
 authoritative".
 
-`PREFERRED` (default `homelab`) breaks the tie, because identical units otherwise
+`PREFERRED` (required, no default) breaks the tie, because identical units otherwise
 mean a standby that reboots would pull the database from a perfectly healthy active
 node and take over. Only the preferred node reclaims on boot; the other comes up
 active solely if it already owns the database, i.e. the preferred node handed over

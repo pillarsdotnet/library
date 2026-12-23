@@ -3,7 +3,7 @@
 //
 // Each stub records its arguments and succeeds, so a test can ask what the
 // script tried to do to the other node without there being one. These guard
-// two bugs found during the 2026-09-26 handoff to racknerd, neither of which
+// two bugs found during the 2026-09-26 handoff to node-b, neither of which
 // had ever been exercised:
 //
 //   * a standby's shutdown ran db-release, which pushed its stale copy over the
@@ -35,7 +35,7 @@ function sandbox(owner) {
   };
   stub('ssh', `for a; do last="$a"; done
 case "$last" in
-  hostname) echo racknerd ;;
+  hostname) echo node-b ;;
   owner-get) echo "${owner}" ;;
   health) echo 200 ;;
 esac
@@ -67,11 +67,11 @@ function run(box, mode) {
   const r = spawnSync('sh', [SCRIPT, mode], {
     env: {
       PATH: `${box.dir}:${process.env.PATH}`,
-      ME: 'homelab',
-      PEER: 'racknerd',
+      ME: 'node-a',
+      PEER: 'node-b',
       // Both nodes run identical units, so the packaged script refuses to
       // act until something breaks the tie.
-      PREFERRED: 'homelab',
+      PREFERRED: 'node-a',
       KEY: join(box.dir, 'key'),
       DATA_DIR: box.dir,
       OWNER_FILE: join(box.dir, 'OWNER'),
@@ -88,11 +88,11 @@ function run(box, mode) {
 }
 
 test('a standby shutting down hands nothing over', () => {
-  const box = sandbox('racknerd 25');
+  const box = sandbox('node-b 25');
   try {
     const r = run(box, 'db-release');
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stderr, /racknerd owns the database; nothing to hand over/);
+    assert.match(r.stderr, /node-b owns the database; nothing to hand over/);
     assert.deepEqual(r.acted, [], 'a standby must not push, withdraw an address or start anything');
   } finally {
     rmSync(box.dir, { recursive: true, force: true });
@@ -102,7 +102,7 @@ test('a standby shutting down hands nothing over', () => {
 // The other half, so the test above cannot pass by the script doing nothing at
 // all: the owner does go on to act on the peer.
 test('the owner shutting down does hand over', () => {
-  const box = sandbox('homelab 25');
+  const box = sandbox('node-a 25');
   try {
     const r = run(box, 'db-release');
     assert.doesNotMatch(r.stderr, /nothing to hand over/);
@@ -113,10 +113,10 @@ test('the owner shutting down does hand over', () => {
 });
 
 test('to-remote gets past its first step instead of tripping its own lock', () => {
-  // homelab owns, so to-remote has real work to do. With racknerd owning, the
+  // node-a owns, so to-remote has real work to do. With node-b owning, the
   // packaged script short-circuits with "nothing to hand over" and the test
   // would pass without ever reaching the step it exists to check.
-  const box = sandbox('homelab 25');
+  const box = sandbox('node-a 25');
   try {
     const r = run(box, 'to-remote');
     // The point of the test: every step of a handoff used to find its own
@@ -130,9 +130,9 @@ test('to-remote gets past its first step instead of tripping its own lock', () =
 });
 
 test('a run that moves the database is refused while one holds the lock', () => {
-  const box = sandbox('racknerd 25');
+  const box = sandbox('node-b 25');
   const env = (extra) =>
-    `ME=homelab PEER=racknerd PREFERRED=homelab KEY='${box.dir}/key' `
+    `ME=node-a PEER=node-b PREFERRED=node-a KEY='${box.dir}/key' `
     + `DATA_DIR='${box.dir}' OWNER_FILE='${box.dir}/OWNER' `
     + `ACTIVE_FLAG='${box.dir}/active' LOCK='${box.dir}/lock' PATH='${box.dir}':"$PATH" `
     + `sh '${SCRIPT}' ${extra}`;

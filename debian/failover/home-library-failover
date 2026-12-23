@@ -318,7 +318,7 @@ ddns_claim() {
 # down, the health probe below has nothing to connect to, and vip-claim dies
 # with "app did not become healthy".
 #
-# MEASURED ON racknerd 2026-12-15, its first reboot in ten weeks: the socket
+# MEASURED ON ONE NODE 2026-12-15, its first reboot in ten weeks: the socket
 # was skipped at 19:18:42, db-claim wrote the flag at 19:19, and the VIP unit
 # spent 19:19:19 to 19:20:20 probing a socket nothing was listening on. The
 # same failure hit the OTHER end on the way down - the peer's "takeover" runs

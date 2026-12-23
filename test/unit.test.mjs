@@ -50,8 +50,9 @@ test('scannerErrorHelp tailors camera guidance to the platform', () => {
 
 // This is somebody else's app too. Nothing about one particular deployment —
 // its hostname, its Tailscale domain, its mount path — belongs in code that
-// ships to everyone; the insecure-context advice used to name one homelab's
-// HTTPS URL, which is no help to anyone running this anywhere else.
+// ships to everyone; the insecure-context advice used to name one
+// deployment's HTTPS URL, which is no help to anyone running this
+// anywhere else.
 test('the app hard-codes no deployment-specific host', () => {
   const root = dirname(fileURLToPath(import.meta.url));
   const shipped = ['public/app.js', 'public/corners.js', 'public/autocrop.js', 'public/index.html',

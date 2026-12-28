@@ -23,24 +23,120 @@
 //   4. One library at a time. The session carries the library it was opened
 //      for; using another means signing in to that one.
 //
+// There are two providers now, and the second one changes rule 3 for itself.
+// Signing in with Google means typing the library's name, because Google knows
+// nothing about this server. A Forgejo instance does: a person in its
+// `<org>:librarians` team is a librarian of `<org>`, so the name is read from
+// the token rather than typed, and the team is what admits them. That is the
+// whole point of the second provider -- an estate that already decides who is
+// who should not need its library membership maintained by hand beside it.
+//
+// It costs one honesty note, in rule 2's terms. A membership the team granted
+// is a real membership, so it outlives the team: dropping somebody from
+// `<org>:librarians` stops the NEXT sign-in, not the next click, because
+// nothing re-reads the team mid-session. Removing the member still works the
+// old way and still takes effect immediately. Where that gap matters, remove
+// the member as well as the team.
+//
 // The OAuth exchange is written out here rather than pulled from a library. It
-// is one redirect and one POST, both documented by Google, and a dependency in
-// the trust path of the login screen is a dependency worth not having.
+// is one redirect and one POST, documented identically by Google and by
+// Forgejo, and a dependency in the trust path of the login screen is a
+// dependency worth not having.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import { secret } from './secrets.js';
 import {
   normalizeLibraryName, displayName, libraryById, libraryByName, firstLibrary, NAME_MAX,
-  findOrCreateUser, userByEmail, isMember, librariesOf, createLibrary, owner,
+  findOrCreateUser, userByEmail, isMember, librariesOf, createLibrary, owner, addMember,
 } from './accounts.js';
 import { mailConfig, sendMail } from './mail.js';
 
 export { sessionSecretIsEphemeral } from './secrets.js';
 
-// Overridable so the tests can point the flow at a stub, the same way
-// OPENLIBRARY_BASE does for contributions. Nothing else should set these.
-const AUTH_URL = process.env.GOOGLE_AUTH_URL || 'https://accounts.google.com/o/oauth2/v2/auth';
-const TOKEN_URL = process.env.GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token';
+// The providers, read from the environment on every call rather than captured
+// at import: the tests set these variables per case, and a constant frozen at
+// import time would make the first test decide the rest.
+//
+// Each is off unless its own pair of credentials is set, so adding Forgejo to a
+// running server is one restart and removing it is one too -- and a server with
+// neither configured still behaves as it did before sign-in existed.
+//
+// `endpoints` are overridable so the tests can point a flow at a stub, the same
+// way OPENLIBRARY_BASE does for contributions. Nothing else should set them.
+const PROVIDERS = {
+  google: {
+    id: 'google',
+    label: 'Google',
+    // Google is asked which account to use, because a shared family machine has
+    // several signed in at once.
+    prompt: 'select_account',
+    scope: 'openid email',
+    naming: 'typed',
+    clientId: () => process.env.GOOGLE_CLIENT_ID,
+    clientSecret: () => process.env.GOOGLE_CLIENT_SECRET,
+    authUrl: () => process.env.GOOGLE_AUTH_URL || 'https://accounts.google.com/o/oauth2/v2/auth',
+    tokenUrl: () => process.env.GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token',
+    // Google publishes its issuer two ways and has done for years; both are its
+    // own, so both are accepted.
+    issuers: () => ['https://accounts.google.com', 'accounts.google.com'],
+    // The legacy path. Google's registered redirect URI predates there being
+    // more than one provider, so it keeps the bare callback rather than being
+    // re-registered to match the newcomer.
+    callbackPath: '/auth/callback',
+  },
+  forgejo: {
+    id: 'forgejo',
+    label: 'Forgejo',
+    // Not select_account: a Forgejo instance holds one account per person, so
+    // asking which to use is a question with one answer.
+    prompt: '',
+    // `groups` is what the whole provider is for. Without it the token arrives
+    // with no teams and every sign-in is refused for naming no library, which
+    // looks like a membership problem and is a scope problem.
+    scope: 'openid email groups',
+    naming: 'claimed',
+    clientId: () => process.env.FORGEJO_CLIENT_ID,
+    clientSecret: () => process.env.FORGEJO_CLIENT_SECRET,
+    authUrl: () => process.env.FORGEJO_AUTH_URL
+      || `${forgejoBase()}/login/oauth/authorize`,
+    tokenUrl: () => process.env.FORGEJO_TOKEN_URL
+      || `${forgejoBase()}/login/oauth/access_token`,
+    // Forgejo issues tokens under its own base URL, with no second spelling.
+    issuers: () => [forgejoBase()],
+    callbackPath: '/auth/callback/forgejo',
+  },
+};
+
+// The instance to ask. Trailing slashes are stripped because the issuer claim
+// carries none, and a configured value with one would fail every comparison
+// while looking right in the log.
+function forgejoBase() {
+  return String(process.env.FORGEJO_URL || '').replace(/\/+$/, '');
+}
+
+// The team that makes somebody a librarian. `Bobbalisa:librarians` means the
+// `Bobbalisa` library; the suffix is settable so an estate that calls the role
+// something else does not have to rename its teams to use this.
+const librarianTeam = () => String(process.env.FORGEJO_LIBRARIAN_TEAM || 'librarians').toLowerCase();
+
+function providerConfigured(p) {
+  if (!p.clientId() || !p.clientSecret()) return false;
+  // A Forgejo provider with no instance to ask is not configured, however many
+  // credentials it holds. Checked here rather than at the call site so the
+  // login page never offers a button that cannot work.
+  if (p.id === 'forgejo' && !forgejoBase()) return false;
+  return true;
+}
+
+// In the order the login page offers them.
+export function configuredProviders() {
+  return Object.values(PROVIDERS).filter(providerConfigured);
+}
+
+function providerById(id) {
+  const p = PROVIDERS[String(id || '')];
+  return p && providerConfigured(p) ? p : null;
+}
 
 const SESSION_COOKIE = 'hl_session';
 const FLOW_COOKIE = 'hl_oauth';
@@ -88,8 +184,10 @@ export function sessionNeedsRefresh(session, now = Date.now(), windowMs = sessio
   return !!session && typeof session.exp === 'number' && (session.exp - now) < windowMs / 2;
 }
 
+// Any provider at all. The gate asks this, so configuring Forgejo alone turns
+// sign-in on exactly as configuring Google alone always did.
 export function authConfigured() {
-  return !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+  return configuredProviders().length > 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -152,9 +250,17 @@ export function sessionFromRequest(req) {
 // one image serve two hostnames without a per-host build.
 const publicOrigin = (req) => process.env.PUBLIC_ORIGIN || `${req.protocol}://${req.get('host')}`;
 
-function redirectUri(req, base) {
-  if (process.env.OAUTH_REDIRECT_URI) return process.env.OAUTH_REDIRECT_URI;
-  return `${publicOrigin(req)}${base}/auth/callback`;
+// OAUTH_REDIRECT_URI overrides Google's and only Google's. It was set before
+// there was a second provider and names the bare callback; applying it to
+// Forgejo as well would send both providers to one path, and the second one
+// would arrive at a handler validating the first one's audience.
+function redirectUri(req, base, provider) {
+  if (provider.id === 'google' && process.env.OAUTH_REDIRECT_URI) {
+    return process.env.OAUTH_REDIRECT_URI;
+  }
+  const override = process.env[`${provider.id.toUpperCase()}_REDIRECT_URI`];
+  if (override) return override;
+  return `${publicOrigin(req)}${base}${provider.callbackPath}`;
 }
 
 // Anyone with a Google account can create a library, so the owner hears of
@@ -190,24 +296,56 @@ function cookieOptions(req, maxAgeMs) {
   };
 }
 
-// An id_token straight from Google's token endpoint arrives over TLS from a
-// host we named, so its signature adds nothing this connection has not already
-// established, and verifying it would mean fetching and caching Google's
+// An id_token straight from the provider's own token endpoint arrives over TLS
+// from a host we named, so its signature adds nothing this connection has not
+// already established, and verifying it would mean fetching and caching a
 // rotating JWKS. The claims are still checked: a token for another audience or
 // another issuer is not ours to accept, whoever sent it.
-function claimsFromIdToken(idToken) {
+//
+// The audience is compared against THIS provider's client id, which is what
+// stops a token minted for the other one from being accepted here. With one
+// provider that check was belt and braces; with two it is the thing keeping
+// them apart.
+function claimsFromIdToken(idToken, provider) {
   const parts = String(idToken || '').split('.');
   if (parts.length !== 3) return null;
   let claims;
   try { claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')); } catch { return null; }
   if (!claims || typeof claims !== 'object') return null;
-  if (claims.aud !== process.env.GOOGLE_CLIENT_ID) return null;
-  if (!['https://accounts.google.com', 'accounts.google.com'].includes(claims.iss)) return null;
+  // Forgejo sends a single audience, Google sometimes an array of one.
+  const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  if (!aud.includes(provider.clientId())) return null;
+  if (!provider.issuers().includes(claims.iss)) return null;
   if (typeof claims.exp === 'number' && claims.exp * 1000 < Date.now()) return null;
   // An unverified address is a claim, not an identity: anyone can put somebody
-  // else's address on an account they made themselves.
+  // else's address on an account they made themselves. Forgejo omits the field
+  // rather than sending false, and an absent claim is not a denial -- only an
+  // explicit false is.
   if (claims.email_verified === false) return null;
   return typeof claims.email === 'string' ? claims : null;
+}
+
+// The libraries a token says this person is a librarian of.
+//
+// Forgejo's `groups` claim is the organisation's own name once, plus
+// `org:team` in lower case for each team joined. Only the second shape is read
+// here: bare membership of an organisation says nothing about the library, and
+// treating it as if it did would make every member of every organisation a
+// librarian of a library named after it.
+//
+// Returned normalised and de-duplicated, because two teams differing only in
+// case are one library.
+export function librarianLibraries(claims) {
+  const groups = Array.isArray(claims?.groups) ? claims.groups : [];
+  const want = `:${librarianTeam()}`;
+  const names = [];
+  for (const raw of groups) {
+    const entry = String(raw || '');
+    if (!entry.toLowerCase().endsWith(want)) continue;
+    const name = normalizeLibraryName(entry.slice(0, entry.length - want.length));
+    if (name && !names.some((n) => n.toLowerCase() === name.toLowerCase())) names.push(name);
+  }
+  return names;
 }
 
 // ---------------------------------------------------------------------------
@@ -246,19 +384,57 @@ function page(title, body) {
 function loginPage({ base, to, library = '', email = '', libraries = [], error = '' }) {
   const mine = libraries.length
     ? `<p class="hint">Your libraries: ${libraries.map((l) => esc(l.name)).join(', ')}</p>` : '';
-  return page('Sign in', `
-    <h1>📚 Sign in</h1>
-    ${error ? `<p class="err" role="alert">${esc(error)}</p>` : ''}
+  const typed = configuredProviders().filter((p) => p.naming === 'typed');
+  const claimed = configuredProviders().filter((p) => p.naming === 'claimed');
+
+  // The library field belongs to the providers that need it, so it sits inside
+  // their form and nowhere else. A provider that reads the library from its own
+  // token must not be reachable by a form carrying a required field it ignores:
+  // the browser would refuse to submit until the person filled in a box that
+  // changes nothing about where they end up.
+  const typedForm = typed.length ? `
     <form method="post" action="${esc(base)}/auth/login">
       <input type="hidden" name="to" value="${esc(to)}">
+      <input type="hidden" name="provider" value="${esc(typed[0].id)}">
       <label for="library">Library</label>
       <input id="library" name="library" required maxlength="${NAME_MAX}" autocomplete="organization"
              value="${esc(library)}" ${library ? '' : 'autofocus'}>
       <p class="hint">The library to open. A name nobody has used yet starts a new library, with you as its only member.</p>
       ${mine}
       ${email ? `<p class="hint">Last signed in here as ${esc(email)}.</p>` : ''}
-      <button type="submit" ${library ? 'autofocus' : ''}>Continue with Google</button>
-    </form>`);
+      <button type="submit" ${library ? 'autofocus' : ''}>Continue with ${esc(typed[0].label)}</button>
+    </form>` : '';
+
+  const claimedForms = claimed.map((prov) => `
+    <form method="post" action="${esc(base)}/auth/login">
+      <input type="hidden" name="to" value="${esc(to)}">
+      <input type="hidden" name="provider" value="${esc(prov.id)}">
+      <button type="submit">Continue with ${esc(prov.label)}</button>
+      <p class="hint">Opens the library your ${esc(prov.label)} account is a librarian of, without naming it here.</p>
+    </form>`).join('');
+
+  return page('Sign in', `
+    <h1>📚 Sign in</h1>
+    ${error ? `<p class="err" role="alert">${esc(error)}</p>` : ''}
+    ${typedForm}
+    ${typedForm && claimedForms ? '<p class="hint">or</p>' : ''}
+    ${claimedForms}`);
+}
+
+// Shown when a token names more than one library. One is opened without
+// asking; several is a real question, and here is the only place it can be
+// answered, because by now the provider has been and gone.
+function choosePage({ base, to, provider, libraries }) {
+  return page('Which library?', `
+    <h1>Which library?</h1>
+    <p>Your ${esc(provider.label)} account is a librarian of several.</p>
+    ${libraries.map((name) => `
+    <form method="post" action="${esc(base)}/auth/login">
+      <input type="hidden" name="to" value="${esc(to)}">
+      <input type="hidden" name="provider" value="${esc(provider.id)}">
+      <input type="hidden" name="library" value="${esc(name)}">
+      <button type="submit">${esc(displayName(name))}</button>
+    </form>`).join('')}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -311,8 +487,22 @@ export function mountAuth(router, base = '', doFetch = globalThis.fetch) {
   router.post('/auth/login', express.urlencoded({ extended: false, limit: '4kb' }), (req, res) => {
     if (!authConfigured()) return res.redirect(safeReturnPath(req.body?.to, base));
     const to = safeReturnPath(req.body?.to, base);
+
+    // An unknown or unconfigured provider is treated as absent rather than as
+    // an error: a stale form from before a provider was switched off should ask
+    // again, not explain itself. A form from before this field existed names
+    // none, and means the typed one, which is what it meant then.
+    const provider = providerById(req.body?.provider)
+      || configuredProviders().find((p) => p.naming === 'typed')
+      || configuredProviders()[0];
+
+    // Only a provider that is told the library needs one here. The other kind
+    // reads it from the token, and a name typed for it would be a name the
+    // token can contradict -- except when it came from the chooser, which is
+    // this app's own page and names a library the token already granted. That
+    // one is carried through and checked against the token again on return.
     const library = normalizeLibraryName(req.body?.library);
-    if (!library) {
+    if (provider.naming === 'typed' && !library) {
       return res.status(400).type('html').send(loginPage({
         base, to, library: String(req.body?.library ?? '').slice(0, NAME_MAX), email: lastSignIn(req).email,
         error: `A library name is 1 to ${NAME_MAX} characters.`,
@@ -325,31 +515,39 @@ export function mountAuth(router, base = '', doFetch = globalThis.fetch) {
     const challenge = createHash('sha256').update(verifier).digest('base64url');
     const state = randomBytes(16).toString('base64url');
 
-    // The library rides in the signed flow cookie, not in anything Google sees.
+    // The library and the provider ride in the signed flow cookie, not in
+    // anything the provider sees. Which provider this is has to survive the
+    // round trip: the callback validates the token against one audience and one
+    // issuer, and it has to be the pair the flow was started with.
     res.cookie(FLOW_COOKIE, sign({
-      state, verifier, to, library, exp: Date.now() + FLOW_TTL_MS,
+      state, verifier, to, library, provider: provider.id, exp: Date.now() + FLOW_TTL_MS,
     }), cookieOptions(req, FLOW_TTL_MS));
 
     const last = lastSignIn(req);
-    const url = new URL(AUTH_URL);
+    const url = new URL(provider.authUrl());
     url.search = new URLSearchParams({
-      client_id: process.env.GOOGLE_CLIENT_ID,
-      redirect_uri: redirectUri(req, base),
+      client_id: provider.clientId(),
+      redirect_uri: redirectUri(req, base, provider),
       response_type: 'code',
-      scope: 'openid email',
+      scope: provider.scope,
       state,
       code_challenge: challenge,
       code_challenge_method: 'S256',
-      // Ask for an account rather than silently reusing the one Google happens
-      // to be signed in as — a shared family machine has several. The last
-      // address used here is offered first.
-      prompt: 'select_account',
+      // Ask for an account rather than silently reusing the one the provider
+      // happens to be signed in as — a shared family machine has several. The
+      // last address used here is offered first. Empty for a provider that
+      // holds one account per person, and an empty value is dropped below.
+      prompt: provider.prompt,
       ...(last.email ? { login_hint: last.email } : {}),
     }).toString();
+    // URLSearchParams keeps an empty value as a bare `prompt=`, which is not
+    // the same as not asking: a provider may read it as an unknown mode.
+    url.searchParams.delete('prompt');
+    if (provider.prompt) url.searchParams.set('prompt', provider.prompt);
     res.redirect(303, url.toString());
   });
 
-  router.get('/auth/callback', async (req, res) => {
+  const callback = async (req, res) => {
     if (!authConfigured()) return res.redirect(base || '/');
 
     const flow = unsign(parseCookies(req.headers.cookie)[FLOW_COOKIE]);
@@ -365,28 +563,72 @@ export function mountAuth(router, base = '', doFetch = globalThis.fetch) {
     // say — that is the page itself, with nothing done on their behalf; a
     // gated one simply asks again.
     if (req.query.error || !req.query.code) return res.redirect(303, safeReturnPath(flow.to, base));
-    const name = normalizeLibraryName(flow.library);
-    if (!name) return res.status(400).type('text').send('Sign-in did not say which library — try again.');
+
+    // The provider the flow was started with, not the route it came back on. A
+    // flow naming none is one started before this field existed.
+    const provider = providerById(flow.provider)
+      || configuredProviders().find((p) => p.naming === 'typed');
+    if (!provider) return res.status(400).type('text').send('That sign-in method is no longer available.');
+
+    const typedName = normalizeLibraryName(flow.library);
+    if (provider.naming === 'typed' && !typedName) {
+      return res.status(400).type('text').send('Sign-in did not say which library — try again.');
+    }
 
     let claims = null;
     try {
-      const r = await doFetch(TOKEN_URL, {
+      const r = await doFetch(provider.tokenUrl(), {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
           code: String(req.query.code),
-          client_id: process.env.GOOGLE_CLIENT_ID,
-          client_secret: process.env.GOOGLE_CLIENT_SECRET,
-          redirect_uri: redirectUri(req, base),
+          client_id: provider.clientId(),
+          client_secret: provider.clientSecret(),
+          redirect_uri: redirectUri(req, base, provider),
           grant_type: 'authorization_code',
           code_verifier: flow.verifier,
         }).toString(),
       });
-      if (r.ok) claims = claimsFromIdToken((await r.json()).id_token);
+      if (r.ok) claims = claimsFromIdToken((await r.json()).id_token, provider);
     } catch {
       claims = null;   // network, DNS, TLS: all the same answer to the visitor
     }
-    if (!claims) return res.status(502).type('text').send('Could not complete sign-in with Google.');
+    if (!claims) {
+      return res.status(502).type('text').send(`Could not complete sign-in with ${provider.label}.`);
+    }
+
+    // Which library this sign-in is for, and whether the provider granted it.
+    //
+    // For a typed provider nothing is granted: the name is whatever was typed,
+    // and membership decides, exactly as before. For a claimed one the token
+    // names the libraries, and being named IS the grant -- so the name is taken
+    // from the token and never from the form, with one exception: the chooser
+    // sends a name back, and it is honoured only because it is checked against
+    // this same list again here. A name that is not in the token is refused
+    // however it arrived.
+    let name = typedName;
+    let granted = false;
+    if (provider.naming === 'claimed') {
+      const allowed = librarianLibraries(claims);
+      if (!allowed.length) {
+        return res.status(403).type('html').send(page('No library', `
+          <h1>No library</h1>
+          <p>${esc(claims.email)} is not in any <code>&lt;library&gt;:${esc(librarianTeam())}</code> team
+            on ${esc(provider.label)}.</p>
+          <p class="hint">Ask to be added to that team, or sign in with Google and name the library.</p>
+          <a class="btn" href="${esc(base)}/auth/login?to=${encodeURIComponent(safeReturnPath(flow.to, base))}">Back to sign in</a>`));
+      }
+      if (typedName && allowed.some((n) => n.toLowerCase() === typedName.toLowerCase())) {
+        name = typedName;                       // came back from the chooser
+      } else if (allowed.length === 1) {
+        [name] = allowed;
+      } else {
+        return res.status(200).type('html').send(choosePage({
+          base, to: safeReturnPath(flow.to, base), provider, libraries: allowed,
+        }));
+      }
+      granted = true;
+    }
 
     const user = findOrCreateUser(claims.email);
     let library = libraryByName(name);
@@ -402,6 +644,17 @@ export function mountAuth(router, base = '', doFetch = globalThis.fetch) {
         library = libraryByName(name);
       }
     }
+    // A granted sign-in joins the library it was granted for. This is the one
+    // place a membership appears without somebody adding it, and the team is
+    // what stands in for that somebody -- recorded with no `added_by`, because
+    // no person did it.
+    //
+    // It is a real membership from here on, which is the honesty note at the
+    // top of this file: it outlives the team that created it.
+    if (granted && !isMember(library.id, user.id)) {
+      addMember(library.id, user.email, null);
+    }
+
     // Named rather than merely refused: the usual cause is signing in with the
     // wrong one of two Google accounts, or mistyping the library, and "not
     // permitted" alone leaves nothing to act on.
@@ -418,7 +671,13 @@ export function mountAuth(router, base = '', doFetch = globalThis.fetch) {
     res.cookie(LAST_COOKIE, sign({ email: user.email, library: library.name, exp: Date.now() + LAST_TTL_MS }),
       cookieOptions(req, LAST_TTL_MS));
     res.redirect(safeReturnPath(flow.to, base));
-  });
+
+  };
+
+  // One handler, one route per provider. Each provider's redirect URI is
+  // registered with that provider and nowhere else, so a code can only ever
+  // come back on the path its own flow named.
+  for (const prov of Object.values(PROVIDERS)) router.get(prov.callbackPath, callback);
 
   // Signing out ends the session and keeps the remembered sign-in, so the form
   // is ready for the next one.

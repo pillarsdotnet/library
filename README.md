@@ -142,15 +142,16 @@ Sign-in is what makes a public address possible. Even then:
 
 ## Signing in
 
-Google says who you are; the app's own `users` and `library_users` tables say
-what you may open. Or, with sign-in off, it asks nobody — and which of those it
+An identity provider says who you are; the app's own `users` and
+`library_users` tables say what you may open. Or, with sign-in off, it asks nobody — and which of those it
 is doing is printed on every boot:
 
 ```text
    sign-in OFF — anyone who can reach this port can edit the library
 ```
 
-**Sign-in is off until `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set.**
+**Sign-in is off until a provider is configured** — either Google's pair of
+variables or a `Forgejo` instance's.
 That default is deliberate: a missing variable leaving a home server open is
 recoverable, and a missing variable locking everyone out of the machine that
 holds the library is not. The banner is there so "open" is always a choice.
@@ -178,12 +179,48 @@ manifest without the session cookie, and Android fetches the icons from Google's
 servers when it installs the app, so behind the gate "Add to Home screen" gets
 nothing. None of them says anything about the library.
 
-With those set, every other page and API route needs a member of the session's
-library. A browser is sent to the sign-in form at `/auth/login`; anything else
-gets `401` and that URL, so a `fetch` reports "sign in required" rather than
-trying to parse a sign-in page as JSON. The form asks for the **library name**,
-then hands over to Google. Sign out at `/auth/logout` (or from the ⚙ Account
-screen); `/auth/me` says who is signed in, and to which library.
+### Signing in with `Forgejo` instead, and skipping the library name
+
+Google knows nothing about this server, so its sign-in asks for the library by
+name. A `Forgejo` instance does know: a person in its `<org>:librarians` team is a
+librarian of `<org>`, so the name is **read from the token rather than typed**,
+and the team is what admits them. Set it up alongside Google or instead of it:
+
+```bash
+FORGEJO_URL=https://forgejo.example.org
+FORGEJO_CLIENT_ID=…                      # Settings -> Applications -> OAuth2
+FORGEJO_CLIENT_SECRET=…
+```
+
+Register the callback on that instance as
+`https://your-host/auth/callback/forgejo` — or with `BASE_PATH` set,
+`https://your-host/library/auth/callback/forgejo`. It is a **different path**
+from Google's on purpose: each provider's token is checked against its own
+client id and its own issuer, and one shared path would hand a token to the
+handler validating the other one's.
+
+An organisation called `Bobbalisa` with a `librarians` team opens the
+`Bobbalisa` library. Nothing else does — bare membership of the organisation
+grants no library, or every member of every organisation would be a librarian
+of one named after it. Somebody in several such teams is asked which; somebody
+in none is refused and told which team to ask for. Rename the team with
+`FORGEJO_LIBRARIAN_TEAM` if yours is called something else.
+
+**A membership the team granted outlives the team.** Being named in the claim
+creates a real membership, recorded with nobody as the person who added it, and
+nothing re-reads the team mid-session — so removing somebody from
+`<org>:librarians` stops their next _sign-in_, not their next click. Removing
+the member from the library's Users tab still takes effect immediately. Where
+the difference matters, do both.
+
+### What the gate covers
+
+With a provider set, every other page and API route needs a member of the
+session's library. A browser is sent to the sign-in form at `/auth/login`;
+anything else gets `401` and that URL, so a `fetch` reports "sign in required"
+rather than trying to parse a sign-in page as JSON. Sign out at `/auth/logout`
+(or from the ⚙ Account screen); `/auth/me` says who is signed in, and to
+which library.
 
 ### How long a sign-in lasts
 

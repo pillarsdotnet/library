@@ -78,6 +78,10 @@ Environment variables:
 | `OPENLIBRARY_SOURCE_PREFIX` | `pillarsdotnet_library`       | `source_records` prefix for imports; set it empty to stamp nothing and import nothing                                   |
 | `GOOGLE_CLIENT_ID`          | _(none)_                      | Google `OAuth` client; **setting this and the secret is what turns sign-in on**                                         |
 | `GOOGLE_CLIENT_SECRET`      | _(none)_                      | Paired with the client id                                                                                               |
+| `FORGEJO_URL`               | _(none)_                      | `Forgejo` instance to sign in against; **this plus its id and secret turns the second provider on**                     |
+| `FORGEJO_CLIENT_ID`         | _(none)_                      | `Forgejo` `OAuth2` application                                                                                          |
+| `FORGEJO_CLIENT_SECRET`     | _(none)_                      | Paired with the `Forgejo` client id                                                                                     |
+| `FORGEJO_LIBRARIAN_TEAM`    | `librarians`                  | The team that makes somebody a librarian of the organisation it sits in                                                 |
 | `AUTH_ALLOWED_FILE`         | `<DB dir>/allowed-emails.txt` | Read **once**, when the first library is created: its addresses become that library's members                           |
 | `SESSION_SECRET`            | _(new each boot)_             | Signs session cookies and encrypts users' Open Library keys; set it, or a restart signs everyone out and loses the keys |
 | `SESSION_IDLE_DAYS`         | `10`                          | Sign-in expires after this long **without a visit**; every visit pushes it out (floored at 1 day)                       |
